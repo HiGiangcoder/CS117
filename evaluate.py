@@ -10,6 +10,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from dataset.dataset import CoffeeDryingWindowDataset
+from dataset.sliding_window import SENSOR_COLUMNS, SCALAR_COLUMNS, TARGET_COLUMNS
 from models.gru import GRURegressor
 
 
@@ -31,13 +32,14 @@ def predict(model, dataloader, device):
     preds = []
     targets = []
 
-    for x, y in dataloader:
-        x = x.to(device)
+    for sensor_sequence, scalar_features, target in dataloader:
+        sensor_sequence = sensor_sequence.to(device)
+        scalar_features = scalar_features.to(device)
 
-        pred = model(x).cpu().numpy()
+        pred = model(sensor_sequence, scalar_features).cpu().numpy()
 
         preds.append(pred)
-        targets.append(y.numpy())
+        targets.append(target.numpy())
 
     preds = np.concatenate(preds, axis=0)
     targets = np.concatenate(targets, axis=0)
@@ -81,7 +83,8 @@ def main():
     test_dataset = CoffeeDryingWindowDataset(
         csv_path=args.test_csv,
         window_size=checkpoint["window_size"],
-        feature_scaler=checkpoint["feature_scaler"],
+        sensor_scaler=checkpoint["sensor_scaler"],
+        scalar_scaler=checkpoint["scalar_scaler"],
         target_scaler=checkpoint["target_scaler"],
         fit_scalers=False,
     )
@@ -91,7 +94,6 @@ def main():
         batch_size=args.batch_size,
         shuffle=False,
     )
-
     model = GRURegressor(**checkpoint["model_config"]).to(device)
     model.load_state_dict(checkpoint["model_state_dict"])
 

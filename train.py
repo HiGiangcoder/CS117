@@ -10,46 +10,57 @@ from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from dataset.dataset import CoffeeDryingWindowDataset, FEATURE_COLUMNS, TARGET_COLUMNS
+from dataset.dataset import CoffeeDryingWindowDataset
+from dataset.sliding_window import SENSOR_COLUMNS, SCALAR_COLUMNS, TARGET_COLUMNS
 from models.gru import GRURegressor
-
 
 def train_one_epoch(model, dataloader, criterion, optimizer, device):
     model.train()
 
     total_loss = 0.0
 
-    for x, y in tqdm(dataloader, desc="Training", leave=False):
-        x = x.to(device)
-        y = y.to(device)
+    for sensor_sequence, scalar_features, target in tqdm(
+        dataloader,
+        desc="Training",
+        leave=False,
+    ):
+        sensor_sequence = sensor_sequence.to(device)
+        scalar_features = scalar_features.to(device)
+        target = target.to(device)
 
         optimizer.zero_grad()
 
-        pred = model(x)
-        loss = criterion(pred, y)
+        prediction = model(sensor_sequence, scalar_features)
+        loss = criterion(prediction, target)
 
         loss.backward()
         optimizer.step()
 
-        total_loss += loss.item() * x.size(0)
+        total_loss += loss.item() * target.size(0)
 
     return total_loss / len(dataloader.dataset)
 
 
+@torch.no_grad()
 @torch.no_grad()
 def evaluate_loss(model, dataloader, criterion, device):
     model.eval()
 
     total_loss = 0.0
 
-    for x, y in tqdm(dataloader, desc="Validation", leave=False):
-        x = x.to(device)
-        y = y.to(device)
+    for sensor_sequence, scalar_features, target in tqdm(
+        dataloader,
+        desc="Validation",
+        leave=False,
+    ):
+        sensor_sequence = sensor_sequence.to(device)
+        scalar_features = scalar_features.to(device)
+        target = target.to(device)
 
-        pred = model(x)
-        loss = criterion(pred, y)
+        prediction = model(sensor_sequence, scalar_features)
+        loss = criterion(prediction, target)
 
-        total_loss += loss.item() * x.size(0)
+        total_loss += loss.item() * target.size(0)
 
     return total_loss / len(dataloader.dataset)
 
@@ -96,7 +107,8 @@ def main():
     valid_dataset = CoffeeDryingWindowDataset(
         csv_path=valid_csv,
         window_size=args.window_size,
-        feature_scaler=train_dataset.feature_scaler,
+        sensor_scaler=train_dataset.sensor_scaler,
+        scalar_scaler=train_dataset.scalar_scaler,
         target_scaler=train_dataset.target_scaler,
         fit_scalers=False,
     )
@@ -114,7 +126,8 @@ def main():
     )
 
     model = GRURegressor(
-        input_size=len(FEATURE_COLUMNS),
+        sensor_input_size=len(SENSOR_COLUMNS),
+        scalar_input_size=len(SCALAR_COLUMNS),
         hidden_size=args.hidden_size,
         num_layers=args.num_layers,
         dropout=args.dropout,
@@ -162,18 +175,26 @@ def main():
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
-                    "feature_scaler": train_dataset.feature_scaler,
+
+                    "sensor_scaler": train_dataset.sensor_scaler,
+                    "scalar_scaler": train_dataset.scalar_scaler,
                     "target_scaler": train_dataset.target_scaler,
-                    "feature_columns": FEATURE_COLUMNS,
+
+                    "sensor_columns": SENSOR_COLUMNS,
+                    "scalar_columns": SCALAR_COLUMNS,
                     "target_columns": TARGET_COLUMNS,
+
                     "window_size": args.window_size,
+
                     "model_config": {
-                        "input_size": len(FEATURE_COLUMNS),
+                        "sensor_input_size": len(SENSOR_COLUMNS),
+                        "scalar_input_size": len(SCALAR_COLUMNS),
                         "hidden_size": args.hidden_size,
                         "num_layers": args.num_layers,
                         "dropout": args.dropout,
                         "output_size": len(TARGET_COLUMNS),
                     },
+
                     "best_valid_loss": best_valid_loss,
                 },
                 checkpoint_path,

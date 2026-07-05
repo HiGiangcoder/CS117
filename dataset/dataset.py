@@ -9,31 +9,34 @@ import torch
 from sklearn.preprocessing import StandardScaler
 from torch.utils.data import Dataset
 
-from dataset.sliding_window import build_sliding_windows
-
-
-FEATURE_COLUMNS = [
-    "drying_time",
-    "elapsed_turn_time",
-    "temperature",
-    "air_humidity",
-    "ventilation",
-    "coffee_layer_thickness",
-    "previous_moisture",
-]
-
-TARGET_COLUMNS = [
-    "current_moisture",
-    "remaining_turn_time",
-]
+from dataset.sliding_window import (
+    SENSOR_COLUMNS,
+    SCALAR_COLUMNS,
+    TARGET_COLUMNS,
+    build_model_inputs,
+)
 
 
 class CoffeeDryingWindowDataset(Dataset):
+    """
+    Dataset trả về 3 phần:
+
+        sensor_sequence:
+            shape = (window_size, 3)
+
+        scalar_features:
+            shape = (4,)
+
+        target:
+            shape = (2,)
+    """
+
     def __init__(
         self,
         csv_path: str | Path,
         window_size: int = 8,
-        feature_scaler: StandardScaler | None = None,
+        sensor_scaler: StandardScaler | None = None,
+        scalar_scaler: StandardScaler | None = None,
         target_scaler: StandardScaler | None = None,
         fit_scalers: bool = False,
     ):
@@ -45,39 +48,49 @@ class CoffeeDryingWindowDataset(Dataset):
 
         df = pd.read_csv(self.csv_path)
 
-        self.x_raw, self.y_raw, self.meta = build_sliding_windows(
+        (
+            self.sensor_raw,
+            self.scalar_raw,
+            self.target_raw,
+            self.meta,
+        ) = build_model_inputs(
             df=df,
-            feature_columns=FEATURE_COLUMNS,
-            target_columns=TARGET_COLUMNS,
             window_size=window_size,
         )
 
-        num_features = self.x_raw.shape[-1]
+        if sensor_scaler is None:
+            sensor_scaler = StandardScaler()
 
-        if feature_scaler is None:
-            feature_scaler = StandardScaler()
+        if scalar_scaler is None:
+            scalar_scaler = StandardScaler()
 
         if target_scaler is None:
             target_scaler = StandardScaler()
 
         if fit_scalers:
-            feature_scaler.fit(self.x_raw.reshape(-1, num_features))
-            target_scaler.fit(self.y_raw)
+            sensor_scaler.fit(
+                self.sensor_raw.reshape(-1, len(SENSOR_COLUMNS))
+            )
+            scalar_scaler.fit(self.scalar_raw)
+            target_scaler.fit(self.target_raw)
 
-        self.feature_scaler = feature_scaler
+        self.sensor_scaler = sensor_scaler
+        self.scalar_scaler = scalar_scaler
         self.target_scaler = target_scaler
 
-        x_scaled = feature_scaler.transform(
-            self.x_raw.reshape(-1, num_features)
-        ).reshape(self.x_raw.shape)
+        sensor_scaled = sensor_scaler.transform(
+            self.sensor_raw.reshape(-1, len(SENSOR_COLUMNS))
+        ).reshape(self.sensor_raw.shape)
 
-        y_scaled = target_scaler.transform(self.y_raw)
+        scalar_scaled = scalar_scaler.transform(self.scalar_raw)
+        target_scaled = target_scaler.transform(self.target_raw)
 
-        self.x = torch.tensor(x_scaled, dtype=torch.float32)
-        self.y = torch.tensor(y_scaled, dtype=torch.float32)
+        self.sensor = torch.tensor(sensor_scaled, dtype=torch.float32)
+        self.scalar = torch.tensor(scalar_scaled, dtype=torch.float32)
+        self.target = torch.tensor(target_scaled, dtype=torch.float32)
 
     def __len__(self):
-        return len(self.x)
+        return len(self.target)
 
     def __getitem__(self, index):
-        return self.x[index], self.y[index]
+        return self.sensor[index], self.scalar[index], self.target[index]
